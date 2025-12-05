@@ -103,25 +103,54 @@
       const statusMsg = document.getElementById("statusMsg");
 
       const STORAGE_KEY = "xapp_demo_saved_text";
+      let currentAccount = null;
 
       function setStatus(msg) {
         statusMsg.textContent = msg || "";
+      }
+
+      async function fetchNote(account) {
+        const res = await fetch(`/api/note?account=${encodeURIComponent(account)}`);
+        if (!res.ok) throw new Error("load failed");
+        const data = await res.json();
+        return data.text ?? "";
+      }
+
+      async function persistNote(account, text) {
+        const res = await fetch("/api/note", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ account, text }),
+        });
+        if (!res.ok) throw new Error("save failed");
       }
 
       // Load saved text immediately (even before Xaman is ready)
       const savedText = window.localStorage.getItem(STORAGE_KEY);
       if (savedText !== null) {
         noteInput.value = savedText;
-        setStatus("Loaded saved text.");
+        setStatus("Loaded saved text locally.");
       } else {
         setStatus("Nothing saved yet.");
       }
 
       // Save button
-      saveBtn.addEventListener("click", () => {
+      saveBtn.addEventListener("click", async () => {
         const text = noteInput.value.trim();
         window.localStorage.setItem(STORAGE_KEY, text);
-        setStatus("Saved ✔ (stored locally on this device)");
+
+        if (!currentAccount) {
+          setStatus("Saved locally. Waiting for account to sync to cloud…");
+          return;
+        }
+
+        try {
+          await persistNote(currentAccount, text);
+          setStatus("Saved ✔ (synced to cloud)");
+        } catch (err) {
+          console.error(err);
+          setStatus("Saved locally, but cloud save failed.");
+        }
       });
 
       // When Xaman is ready
@@ -129,9 +158,17 @@
         headlineEl.textContent = "Hello from your xApp!";
 
         try {
-          const account = await xumm.user.account;
-          accountEl.textContent = `You are signed in as: ${account}`;
+          currentAccount = await xumm.user.account;
+          accountEl.textContent = `You are signed in as: ${currentAccount}`;
+
+          const textFromCloud = await fetchNote(currentAccount);
+          if (textFromCloud !== null && textFromCloud !== undefined) {
+            noteInput.value = textFromCloud;
+            window.localStorage.setItem(STORAGE_KEY, textFromCloud);
+            setStatus("Loaded from cloud.");
+          }
         } catch (err) {
+          console.error(err);
           accountEl.textContent = "Couldn't load account information.";
         }
       });
